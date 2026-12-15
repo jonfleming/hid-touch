@@ -18,12 +18,11 @@ esp_err_t hid_keyboard_start(void);
 /* True after the link is encrypted. Key reports are sent only then. */
 bool hid_keyboard_is_connected(void);
 
-/*
- * Press or release one HID keyboard usage. Holding a key down leaves it in
- * the report so the host can repeat it. Call these from the LVGL task.
- */
-void hid_keyboard_key_down(uint8_t usage);
-void hid_keyboard_key_up(uint8_t usage);
+/* Send one keyboard report: modifier bits in byte 0, one usage in the key array. */
+void hid_keyboard_send(uint8_t modifiers, uint8_t key);
+
+/* Send an empty report so the host releases every key. */
+void hid_keyboard_release(void);
 
 /* Send a pending report after the host subscribes. Call from the LVGL task. */
 void hid_keyboard_poll(void);

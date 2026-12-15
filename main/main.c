@@ -1,4 +1,6 @@
 #include "hid_keyboard.h"
+#include "macro.h"
+#include "portal.h"
 
 #include "bsp/esp-bsp.h"
 #include "driver/i2c_master.h"
@@ -11,22 +13,22 @@
 
 #define TAG "app"
 
-#define PAD_SIZE 112
+#define PAD_SIZE 100
 
 typedef struct {
     const char *symbol;
     const char *name;
-    uint8_t usage;
+    pad_id_t pad;
     int x;
     int y;
 } pad_key_t;
 
 /* Clockwise from the top: Up, Right, Down, Left. */
 static const pad_key_t s_keys[] = {
-    {LV_SYMBOL_UP, "Up", HID_KEY_UP, 128, 78},
-    {LV_SYMBOL_RIGHT, "Right", HID_KEY_RIGHT, 248, 202},
-    {LV_SYMBOL_DOWN, "Down", HID_KEY_DOWN, 128, 326},
-    {LV_SYMBOL_LEFT, "Left", HID_KEY_LEFT, 8, 202},
+    {LV_SYMBOL_UP, "Up", PAD_UP, 134, 68},
+    {LV_SYMBOL_RIGHT, "Right", PAD_RIGHT, 254, 178},
+    {LV_SYMBOL_DOWN, "Down", PAD_DOWN, 134, 288},
+    {LV_SYMBOL_LEFT, "Left", PAD_LEFT, 14, 178},
 };
 
 static lv_obj_t *s_status;
@@ -43,6 +45,12 @@ static lv_obj_t *s_status;
 #define TITLE_FONT (&lv_font_montserrat_24)
 #else
 #define TITLE_FONT LV_FONT_DEFAULT
+#endif
+
+#if LV_FONT_MONTSERRAT_14
+#define FOOT_FONT (&lv_font_montserrat_14)
+#else
+#define FOOT_FONT LV_FONT_DEFAULT
 #endif
 
 static void set_status(const char *text, uint32_t color)
@@ -67,12 +75,12 @@ static void status_timer(lv_timer_t *timer)
 
 static void key_event(lv_event_t *event)
 {
-    const uint8_t usage = (uint8_t)(uintptr_t)lv_event_get_user_data(event);
+    const pad_id_t pad = (pad_id_t)(uintptr_t)lv_event_get_user_data(event);
     const lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_PRESSED) {
-        hid_keyboard_key_down(usage);
+        macro_on_press(pad);
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        hid_keyboard_key_up(usage);
+        macro_on_release(pad);
     }
 }
 
@@ -109,10 +117,10 @@ static void create_key(const pad_key_t *key)
     lv_label_set_text(name, key->name);
     style_label(name, LV_FONT_DEFAULT);
 
-    void *usage = (void *)(uintptr_t)key->usage;
-    lv_obj_add_event_cb(button, key_event, LV_EVENT_PRESSED, usage);
-    lv_obj_add_event_cb(button, key_event, LV_EVENT_RELEASED, usage);
-    lv_obj_add_event_cb(button, key_event, LV_EVENT_PRESS_LOST, usage);
+    void *pad = (void *)(uintptr_t)key->pad;
+    lv_obj_add_event_cb(button, key_event, LV_EVENT_PRESSED, pad);
+    lv_obj_add_event_cb(button, key_event, LV_EVENT_RELEASED, pad);
+    lv_obj_add_event_cb(button, key_event, LV_EVENT_PRESS_LOST, pad);
 }
 
 static void create_ui(void)
@@ -125,17 +133,29 @@ static void create_ui(void)
     lv_obj_t *title = lv_label_create(screen);
     lv_label_set_text(title, HID_TOUCH_DEVICE_NAME);
     style_label(title, TITLE_FONT);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
     s_status = lv_label_create(screen);
     lv_label_set_text(s_status, "Starting");
     style_label(s_status, LV_FONT_DEFAULT);
     lv_obj_set_style_text_color(s_status, lv_color_hex(0xE6A23C), LV_PART_MAIN);
-    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 42);
+    lv_obj_align(s_status, LV_ALIGN_TOP_MID, 0, 36);
 
     for (size_t i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); i++) {
         create_key(&s_keys[i]);
     }
+
+    lv_obj_t *ssid = lv_label_create(screen);
+    lv_label_set_text(ssid, HID_AP_SSID);
+    style_label(ssid, FOOT_FONT);
+    lv_obj_set_style_text_color(ssid, lv_color_hex(0xAAAAAA), LV_PART_MAIN);
+    lv_obj_align(ssid, LV_ALIGN_BOTTOM_MID, 0, -22);
+
+    lv_obj_t *portal = lv_label_create(screen);
+    lv_label_set_text(portal, HID_AP_PASS "   " HID_AP_IP);
+    style_label(portal, FOOT_FONT);
+    lv_obj_set_style_text_color(portal, lv_color_hex(0xAAAAAA), LV_PART_MAIN);
+    lv_obj_align(portal, LV_ALIGN_BOTTOM_MID, 0, -4);
 
     lv_timer_create(status_timer, 100, NULL);
 }
@@ -240,5 +260,15 @@ void app_main(void)
         ESP_LOGE(TAG, "BLE keyboard failed: %s", esp_err_to_name(err));
     }
 
+    err = macro_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "macros failed: %s", esp_err_to_name(err));
+    }
+
     start_display();
+
+    err = portal_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "setup page failed: %s", esp_err_to_name(err));
+    }
 }

@@ -80,10 +80,10 @@ static const uint8_t s_report_map[] = {
     0x95, 0x06, /*   Report Count (6) */
     0x75, 0x08, /*   Report Size (8) */
     0x15, 0x00, /*   Logical Minimum (0) */
-    0x25, 0x65, /*   Logical Maximum (101) */
+    0x25, 0xE7, /*   Logical Maximum (231) */
     0x05, 0x07, /*   Usage Page (Key Codes) */
     0x19, 0x00, /*   Usage Minimum (0) */
-    0x29, 0x65, /*   Usage Maximum (101) */
+    0x29, 0xE7, /*   Usage Maximum (231) */
     0x81, 0x00, /*   Input (Data, Array) */
     0xC0,       /* End Collection */
 };
@@ -100,8 +100,8 @@ static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t s_own_addr_type;
 static uint8_t s_protocol_mode = 1;
 static uint8_t s_output_report;
-static uint8_t s_held[6];
-static uint8_t s_held_count;
+static uint8_t s_report_modifiers;
+static uint8_t s_report_key;
 static volatile bool s_encrypted;
 static volatile bool s_notify_enabled;
 static volatile bool s_flush_pending;
@@ -222,11 +222,8 @@ static void fill_report(uint8_t report[8])
 {
     memset(report, 0, 8);
     portENTER_CRITICAL(&s_lock);
-    uint8_t count = s_held_count;
-    if (count > 6) {
-        count = 6;
-    }
-    memcpy(&report[2], s_held, count);
+    report[0] = s_report_modifiers;
+    report[2] = s_report_key;
     portEXIT_CRITICAL(&s_lock);
 }
 
@@ -390,6 +387,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_encrypted = false;
         s_notify_enabled = false;
+        portENTER_CRITICAL(&s_lock);
+        s_report_modifiers = 0;
+        s_report_key = 0;
+        portEXIT_CRITICAL(&s_lock);
         advertise();
         break;
 
@@ -480,31 +481,6 @@ static void host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-static void held_add(uint8_t usage)
-{
-    for (uint8_t i = 0; i < s_held_count; i++) {
-        if (s_held[i] == usage) {
-            return;
-        }
-    }
-    if (s_held_count >= sizeof(s_held)) {
-        return;
-    }
-    s_held[s_held_count++] = usage;
-}
-
-static void held_remove(uint8_t usage)
-{
-    for (uint8_t i = 0; i < s_held_count; i++) {
-        if (s_held[i] != usage) {
-            continue;
-        }
-        s_held[i] = s_held[s_held_count - 1];
-        s_held_count--;
-        return;
-    }
-}
-
 esp_err_t hid_keyboard_start(void)
 {
     esp_err_t err = nimble_port_init();
@@ -553,20 +529,18 @@ bool hid_keyboard_is_connected(void)
     return s_encrypted;
 }
 
-void hid_keyboard_key_down(uint8_t usage)
+void hid_keyboard_send(uint8_t modifiers, uint8_t key)
 {
     portENTER_CRITICAL(&s_lock);
-    held_add(usage);
+    s_report_modifiers = modifiers;
+    s_report_key = key;
     portEXIT_CRITICAL(&s_lock);
     send_report();
 }
 
-void hid_keyboard_key_up(uint8_t usage)
+void hid_keyboard_release(void)
 {
-    portENTER_CRITICAL(&s_lock);
-    held_remove(usage);
-    portEXIT_CRITICAL(&s_lock);
-    send_report();
+    hid_keyboard_send(0, 0);
 }
 
 void hid_keyboard_poll(void)
